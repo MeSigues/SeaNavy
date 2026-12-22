@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
-<title>Mittelmeer Navi</title>
+<title>SeaNavy</title>
 <meta name="claude:search" content="Prototyp einer Navigations-App für das westliche Mittelmeer mit Spanien, Frankreich und Italien, dazu Auto- und Fußwege in Deutschland, Frankreich und Spanien. Man wählt Wasser, Auto oder Fuß, plant Routen mit Wegpunkten, sucht Häfen und Städte, startet eine Testfahrt und schaltet GPS, Galileo, GLONASS und BeiDou in einer Simulation um. Sieht aus wie eine Seekarte.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
@@ -41,7 +41,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .leaflet-touch .leaflet-bar a{background:var(--bg);color:var(--ink);width:40px;height:40px;line-height:40px}
 #boat{width:30px;height:30px}
 </style>
-<header><h1>Mittelmeer Navi</h1>
+<header><h1>SeaNavy</h1>
 <div class="seg" id="modes" role="group" aria-label="Fortbewegung"><button data-m="w">Wasser</button><button data-m="a">Auto</button><button data-m="f">Fuß</button></div>
 <p id="info">Karte wird geladen …</p></header>
 <main><div id="wrap"><div id="map" aria-label="Karte"></div><div id="hud" aria-live="off"></div></div>
@@ -70,9 +70,9 @@ code{display:block;background:var(--soft);padding:10px 12px;border-radius:8px;fo
 <label class="row">Tempo <input type="number" id="speed" min="1" max="200" step="0.5"> <span id="unit"></span></label>
 <ul id="wps"></ul><div class="row"><button id="rev">Umkehren</button><button id="gpx">GPX speichern</button></div><p class="note" id="msg" role="status"></p></section>
 <section id="ports"><input type="search" id="q" placeholder="Hafen suchen" aria-label="Hafen suchen"><select id="land" aria-label="Land" hidden><option value="">Alle Länder</option><option value="DE">Deutschland</option><option value="FR">Frankreich</option><option value="ES">Spanien</option></select><button id="addr" class="p" hidden>Adresse suchen</button><ul id="hits"></ul><button id="osm" hidden>Weitere Häfen im Ausschnitt laden</button><ul id="plist"></ul><p class="note" id="pnote">Hafenpositionen sind ungefähr. Tiefe, Ansteuerung und Liegeplätze bitte in amtlichen Karten prüfen.</p></section>
-<section id="sats"><p class="warn">Simulation: Diese Schalter ändern noch nichts am Handy. Ein Browser darf Satelliten nicht auswählen.</p>
+<section id="sats"><p class="warn" id="satn">Simulation: Diese Schalter ändern noch nichts am Handy. Ein Browser darf Satelliten nicht auswählen.</p>
 <div class="sky"><svg id="sky" viewBox="-110 -110 220 220" role="img" aria-label="Himmelsansicht mit simulierten Satelliten"></svg><div id="sysl"></div></div>
-<div class="big" id="fix"></div><div id="adbbox"><p style="margin-bottom:6px">Befehl für den ADB-Test mit dieser Auswahl</p><code id="adb"></code><div class="row" style="margin-top:8px"><button id="copy">Kopieren</button></div></div></section>
+<div class="big" id="fix"></div><div id="appbox" class="row" hidden><button id="apply" class="p">Auf Handy anwenden</button><button id="reset">Alle Systeme freigeben</button><p class="note" id="appn" role="status" style="flex-basis:100%"></p></div><div id="adbbox"><p style="margin-bottom:6px" id="adbt">Befehl für den ADB-Test mit dieser Auswahl</p><code id="adb"></code><div class="row" style="margin-top:8px"><button id="copy">Kopieren</button></div></div></section>
 <section id="layers"><div id="lay"></div><p class="note" id="src"></p><p class="warn">Prototyp, nicht zur Navigation. Auf See immer amtliche Karten benutzen.</p></section>
 </div></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
@@ -90,7 +90,7 @@ let S=def();
 try{const o=window.claude?.hot?.data??JSON.parse(localStorage.getItem('navi1'));if(o?.r?.w)S=Object.assign(S,o);if(S.r.a.map(w=>w.n).join()==='Nizza,Monaco')S.r.a=TOUR()}catch{}
 const save=()=>{try{localStorage.setItem('navi1',JSON.stringify(S))}catch{}};
 window.claude?.hot?.snapshot?.(()=>S);
-let live=false,polys=[],hist=[],picking=false,sim=null,geom=null,rq=0,road=null;
+const APP=window.NaviApp||null;let live=false,polys=[],hist=[],picking=false,sim=null,geom=null,rq=0,road=null;
 
 const map=L.map('map',{zoomControl:false,minZoom:4,maxBounds:[[30,-20],[58,30]],maxBoundsViscosity:.8}).setView([42,6.5],6);
 L.control.zoom({position:'topright',zoomInTitle:'Vergrößern',zoomOutTitle:'Verkleinern'}).addTo(map);
@@ -99,7 +99,10 @@ map.createPane('land').style.cssText='z-index:150;pointer-events:none';
 const lr=L.canvas({pane:'land',padding:.3});let landL=null;
 const ports=L.layerGroup(),cities=L.layerGroup(),places=()=>S.mode==='w'?P:C,wpl=L.layerGroup().addTo(map),line=L.polyline([],{weight:4}).addTo(map);
 const boat=L.marker([0,0],{interactive:false,zIndexOffset:900,icon:L.divIcon({className:'',iconSize:[30,30],html:'<svg id="boat" viewBox="-15 -15 30 30"><path d="M0-13 9 11 0 6-9 11Z" fill="var(--ink)" stroke="var(--bg)" stroke-width="2"/></svg>'})});
-let meMark=null;
+let meMark=null,meAt=null,gps='off',gpsB=null;
+// GPS-Knopf: aus -> folgt mir -> (Karte verschoben) frei -> folgt mir -> aus
+function setGps(v){gps=v;if(v==='off'){map.stopLocate();meMark?.remove();meMark=null;meAt=null;$('info').textContent='Live-Karte. Prototyp, nicht zur Navigation.'}APP?.keepOn(v!=='off');
+  if(gpsB){gpsB.setAttribute('aria-pressed',v==='follow');gpsB.textContent=v==='free'?'Zu mir':'GPS';gpsB.title=v==='follow'?'GPS ausschalten':v==='free'?'Karte wieder mitführen':'Mein Standort'}}
 const paint=()=>{landL?.setStyle({color:css('--coast'),fillColor:css('--land')});line.setStyle({color:css('--acc')});for(const g of[ports,cities])g.eachLayer(l=>l.setStyle({color:css('--acc'),fillColor:css('--bg')}))};
 const near=()=>$('map').classList.toggle('near',map.getZoom()>=8);map.on('zoomend',near);
 
@@ -157,7 +160,7 @@ function sum(){
   $('sum').innerHTML=r.length<2?'<p>Setze mindestens zwei Punkte oder wähle Häfen aus.</p>':`<div><b>${len(km)}</b>${S.mode==='w'||road?'Strecke':'grob geschätzt'}</div><div><b>${dur(h)}</b>${road?'laut Routendienst':'bei '+de(S.v[S.mode])+' '+M[S.mode].u}</div>${S.mode==='w'?`<div><b>${String(Math.round(tcrs(r[0].p,r[1].p))%360).padStart(3,'0')}°</b>erster Kurs</div>`:''}`;
   let t='';
   if(S.mode==='w'){const bad=r.slice(1).map((w,i)=>crosses(r[i].p,w.p)&&!(S.avoid!==false&&cache[r[i].p+'|'+w.p])?r[i].n+' → '+w.n:'').filter(Boolean);if(bad.length)t='Führt über Land: '+bad.join(', ')+'. Schalte „Küste umfahren“ ein oder setze Wegpunkte.';else if(auto)t='Um die Küste geführt, nur nach grober Küstenlinie. Tiefen, Felsen und Sperrgebiete kennt die App nicht.'}
-  else if(r.length>1&&!road){const no=polys.length?r.slice(1).map((w,i)=>cache['L'+r[i].p+'|'+w.p]===null?r[i].n+' → '+w.n:'').filter(Boolean):[];t=(live?'Der Routendienst antwortet gerade nicht. ':'')+'Gestrichelt heißt: keine echte Straße, nur die grobe Richtung über Land.'+(live?'':' Echte Straßen kommen, sobald die App auf eigenem Webspace läuft.')+(no.length?' Ohne Landverbindung: '+no.join(', ')+'.':'')}
+  else if(r.length>1&&!road){const no=polys.length?r.slice(1).map((w,i)=>cache['L'+r[i].p+'|'+w.p]===null?r[i].n+' → '+w.n:'').filter(Boolean):[];t=(live?'Keine Antwort vom Routendienst, vielleicht bist du offline. ':'')+'Gestrichelt heißt: keine echte Straße, nur die grobe Richtung über Land.'+(live?'':' Echte Straßen kommen, sobald die App auf eigenem Webspace läuft.')+(no.length?' Ohne Landverbindung: '+no.join(', ')+'.':'')}
   line.setStyle({dashArray:S.mode==='w'||road?null:'8 9'});
   $('warn').textContent=t;$('warn').hidden=!t}
 function draw(){
@@ -174,8 +177,8 @@ const setPick=v=>{picking=v;$('pick').setAttribute('aria-pressed',v);$('map').cl
 $('pick').onclick=()=>setPick(!picking);
 $('avoid').onchange=e=>{S.avoid=e.target.checked;stop();draw()};
 $('speed').oninput=e=>{const v=+e.target.value;if(v>0){S.v[S.mode]=v;save();sum()}};
-$('gpx').onclick=async()=>{const x='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Mittelmeer Navi" xmlns="http://www.topografix.com/GPX/1/1"><rte><name>Route</name>'+(auto?geom.map((p,i)=>({p,n:cur().find(w=>w.p===p)?.n||'Kurspunkt '+i})):cur()).map(w=>`<rtept lat="${w.p[0].toFixed(6)}" lon="${w.p[1].toFixed(6)}"><name>${esc(w.n)}</name></rtept>`).join('')+'</rte></gpx>';
-  try{if(window.claude?.use){const d=await claude.use('downloads');if(!d)throw 0;await d.save({filename:'route.gpx',data:x})}else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x],{type:'application/gpx+xml'}));a.download='route.gpx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)}say('GPX-Datei gespeichert.')}catch{say('Speichern hat hier nicht geklappt.')}};
+$('gpx').onclick=async()=>{const x='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SeaNavy" xmlns="http://www.topografix.com/GPX/1/1"><rte><name>Route</name>'+(auto?geom.map((p,i)=>({p,n:cur().find(w=>w.p===p)?.n||'Kurspunkt '+i})):cur()).map(w=>`<rtept lat="${w.p[0].toFixed(6)}" lon="${w.p[1].toFixed(6)}"><name>${esc(w.n)}</name></rtept>`).join('')+'</rte></gpx>';
+  try{if(APP){if(!APP.saveGpx(x))throw 0;return say('GPX-Datei liegt im Ordner Downloads.')}if(window.claude?.use){const d=await claude.use('downloads');if(!d)throw 0;await d.save({filename:'route.gpx',data:x})}else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x],{type:'application/gpx+xml'}));a.download='route.gpx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3)}say('GPX-Datei gespeichert.')}catch{say('Speichern hat hier nicht geklappt.')}};
 
 // Karte antippen
 map.on('click',e=>{const p=[e.latlng.lat,e.latlng.wrap().lng];if(picking){setPick(false);add('Wegpunkt',p);return}popup(p,'Position')});
@@ -217,11 +220,20 @@ $('drive').onclick=()=>{if(sim)return stop();const g=geom.slice(),cum=[0];for(le
 const SYS=[['gps','GPS',1,'#2c6fbb','30,65 75,28 122,48 168,20 215,72 262,35 305,15 340,42'],['gal','Galileo',6,'#d98a00','12,38 58,70 101,18 150,55 201,30 248,50 318,62'],['glo','GLONASS',3,'#c23b22','45,22 95,60 140,35 230,18 285,58 350,25'],['bds','BeiDou',5,'#1d8a6b','20,15 82,45 110,75 132,25 185,40 240,60 295,22 330,55']].map(([k,n,c,f,s])=>({k,n,c,f,s:s.split(' ').map(v=>v.split(',').map(Number))}));
 function hdop(sv){const N=[0,0,0,0].map(()=>Array(8).fill(0));sv.forEach(([a,e])=>{const v=[Math.cos(e*rad)*Math.sin(a*rad),Math.cos(e*rad)*Math.cos(a*rad),Math.sin(e*rad),1];for(let i=0;i<4;i++)for(let j=0;j<4;j++)N[i][j]+=v[i]*v[j]});N.forEach((r,i)=>r[4+i]=1);
   for(let i=0;i<4;i++){let p=i;for(let j=i;j<4;j++)if(Math.abs(N[j][i])>Math.abs(N[p][i]))p=j;[N[i],N[p]]=[N[p],N[i]];const d=N[i][i];N[i]=N[i].map(x=>x/d);for(let j=0;j<4;j++)if(j!==i){const m=N[j][i];N[j]=N[j].map((x,k)=>x-m*N[i][k])}}return Math.sqrt(N[0][4]+N[1][5])}
-function sats(){const on=SYS.filter(s=>S.sat[s.k]),sv=on.flatMap(s=>s.s);
-  $('sky').innerHTML='<circle r="90" fill="var(--sea)"/><g fill="none" stroke="var(--mut)" stroke-opacity=".5"><circle r="90"/><circle r="60"/><circle r="30"/><path d="M-90 0H90M0-90V90"/></g><g font-size="14" fill="var(--ink)" text-anchor="middle"><text y="-95">N</text><text y="107">S</text><text x="101" y="5">O</text><text x="-101" y="5">W</text></g>'+SYS.map(s=>s.s.map(([a,e])=>{const r=90-e;return`<circle cx="${(r*Math.sin(a*rad)).toFixed(1)}" cy="${(-r*Math.cos(a*rad)).toFixed(1)}" r="6.5" fill="${S.sat[s.k]?s.f:'none'}" stroke="${S.sat[s.k]?'#fff':'var(--mut)'}" stroke-width="1.5"/>`}).join('')).join('');
-  const d=sv.length>3?hdop(sv):0;$('fix').innerHTML=d?`<div><b>${sv.length}</b>Satelliten genutzt</div><div><b>${de(d,2)}</b>HDOP, kleiner ist besser</div>`:'<div><b>Kein Signal</b>Schalte mindestens ein System ein</div>';
-  $('adbbox').hidden=!on.length;const off=SYS.filter(s=>!S.sat[s.k]);$('adb').textContent=off.length?`adb shell settings put global gnss_satellite_blocklist "${off.map(s=>s.c+',0').sort().join()}"`:'adb shell settings delete global gnss_satellite_blocklist';save()}
-$('sysl').innerHTML=SYS.map(s=>`<label class="sw"><input type="checkbox" id="s-${s.k}" ${S.sat[s.k]?'checked':''}><i class="dot" style="background:${s.f}"></i>${s.n}</label>`).join('');
+const GRANT='adb shell pm grant de.seanavy.app android.permission.WRITE_SECURE_SETTINGS';let may=false;
+const blk=()=>SYS.filter(s=>!S.sat[s.k]).map(s=>s.c+',0').sort().join();
+function sats(){const on=SYS.filter(s=>S.sat[s.k]);let real=null;if(APP){try{real=JSON.parse(APP.sats())}catch{real=[]}may=APP.canBlock()}
+  const all=SYS.flatMap(s=>real?real.filter(q=>q.c===s.c).map(q=>({s,a:q.a,e:q.e,u:q.u})):s.s.map(([a,e])=>({s,a,e,u:S.sat[s.k]}))),sv=all.filter(q=>q.u).map(q=>[q.a,q.e]);
+  $('sky').innerHTML='<circle r="90" fill="var(--sea)"/><g fill="none" stroke="var(--mut)" stroke-opacity=".5"><circle r="90"/><circle r="60"/><circle r="30"/><path d="M-90 0H90M0-90V90"/></g><g font-size="14" fill="var(--ink)" text-anchor="middle"><text y="-95">N</text><text y="107">S</text><text x="101" y="5">O</text><text x="-101" y="5">W</text></g>'+all.map(({s,a,e,u})=>{const r=90-e;return`<circle cx="${(r*Math.sin(a*rad)).toFixed(1)}" cy="${(-r*Math.cos(a*rad)).toFixed(1)}" r="6.5" fill="${u?s.f:'none'}" stroke="${u?'#fff':real?s.f:'var(--mut)'}" stroke-width="1.5"/>`}).join('');
+  SYS.forEach(s=>{const l=all.filter(q=>q.s===s);$('n-'+s.k).textContent=real?`${l.filter(q=>q.u).length} von ${l.length}`:''});
+  const d=sv.length>3?hdop(sv):0;$('fix').innerHTML=d&&isFinite(d)?`<div><b>${sv.length}</b>Satelliten genutzt</div><div><b>${de(d,2)}</b>HDOP, kleiner ist besser</div>`:real?`<div><b>${all.length} sichtbar</b>Noch keine Position. Geh am besten nach draußen.</div>`:'<div><b>Kein Signal</b>Schalte mindestens ein System ein</div>';
+  if(APP){$('satn').textContent='Echte Satelliten deines Handys. Gefüllte Punkte werden für die Position genutzt.';$('appbox').hidden=!may;$('apply').disabled=!on.length;$('adbbox').hidden=may;$('adbt').textContent='Damit die Schalter wirken, einmalig am PC ausführen und die App neu öffnen';$('adb').textContent=GRANT}
+  else{$('adbbox').hidden=!on.length;const off=blk();$('adb').textContent=off?`adb shell settings put global gnss_satellite_blocklist "${off}"`:'adb shell settings delete global gnss_satellite_blocklist'}save()}
+$('apply').onclick=()=>{const v=blk();$('appn').textContent=APP.setBlock(v)?(v?'Gesetzt. Gilt fürs ganze Handy, auch für andere Apps und womöglich die Notruf-Ortung. Ändert sich nichts, starte das Handy neu.':'Alle Systeme sind freigegeben.'):'Hat nicht geklappt.'};
+$('reset').onclick=()=>{const ok=APP.setBlock('');if(ok)SYS.forEach(s=>{S.sat[s.k]=true;$('s-'+s.k).checked=true});sats();$('appn').textContent=ok?'Alle Systeme sind freigegeben. Falls nötig, starte das Handy neu.':'Hat nicht geklappt.'};
+let satT=0;function satWatch(on){if(!APP)return;clearInterval(satT);APP.watchSats(on);if(on)satT=setInterval(sats,1000)}
+if(APP){const b=APP.getBlock();if(b!=='?'){const c=b.split(',').filter((_,i)=>i%2===0);SYS.forEach(s=>S.sat[s.k]=!c.includes(String(s.c)))}}
+$('sysl').innerHTML=SYS.map(s=>`<label class="sw"><input type="checkbox" id="s-${s.k}" ${S.sat[s.k]?'checked':''}><i class="dot" style="background:${s.f}"></i><span>${s.n}<br><small class="note" id="n-${s.k}"></small></span></label>`).join('');
 $('sysl').onchange=e=>{S.sat[e.target.id.slice(2)]=e.target.checked;sats()};
 $('copy').onclick=async e=>{const b=e.target;try{await navigator.clipboard.writeText($('adb').textContent);b.textContent='Kopiert'}catch{b.textContent='Bitte markieren und kopieren'}setTimeout(()=>b.textContent='Kopieren',2000)};
 
@@ -231,7 +243,7 @@ function layers(){const t=(l,v)=>v?map.addLayer(l):map.removeLayer(l);t(ports,S.
   $('lay').innerHTML=[['ports',S.mode==='w'?'Häfen':'Städte',1],['sea','Seezeichen (OpenSeaMap)',live],['depth','Tiefenbild (EMODnet)',live]].map(([k,n,ok])=>`<label class="sw"><input type="checkbox" id="l-${k}" ${S.lay[k]&&ok?'checked':''} ${ok?'':'disabled'}>${n}${ok?'':' – erst auf eigenem Webspace'}</label>`).join('');save();paint()}
 $('lay').onchange=e=>{S.lay[e.target.id.slice(2)]=e.target.checked;layers()};
 
-const tab=t=>{S.tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));for(const s of['route','ports','sats','layers'])$(s).hidden=s!==t;$('panel').classList.remove('shut');save()};
+const tab=t=>{S.tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));for(const s of['route','ports','sats','layers'])$(s).hidden=s!==t;$('panel').classList.remove('shut');satWatch(t==='sats');save()};
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.t===S.tab)$('panel').classList.toggle('shut');else tab(b.dataset.t)};
 const fit=()=>{if(cur().length>1)map.fitBounds(L.latLngBounds(cur().concat(geom?.map(p=>({p}))||[]).map(w=>w.p)).pad(.3))};
 function setMode(m){S.mode=m;document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));$('speed').value=S.v[m];$('unit').textContent=M[m].u;$('hits').innerHTML='';plist();layers();draw();fit()}
@@ -247,10 +259,11 @@ function decode(T){const{scale:[sx,sy],translate:[tx,ty]}=T.transform;const A=T.
 const U='https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-';
 const coast=import(U+'10m.json/+esm').catch(()=>import(U+'50m.json/+esm')).then(m=>{const T=m.default?.arcs?m.default:m;polys=decode(T);if(!live)showLand();if(!sim)draw()});coast.catch(()=>{});
 function showLand(){if(landL||!polys.length)return;landL=L.geoJSON({type:'MultiPolygon',coordinates:polys.map(g=>g.r)},{pane:'land',renderer:lr,interactive:false,style:{weight:1.2,fillOpacity:1},attribution:'Küste: Natural Earth'}).addTo(map);paint()}
-const probe=new Promise(r=>{if(!/^https?:$/.test(location.protocol)||window.claude?.use)return r(false);const i=new Image();i.onload=()=>r(true);i.onerror=()=>r(false);setTimeout(()=>r(false),6000);i.src='https://tile.openstreetmap.org/5/16/11.png'});
-probe.then(ok=>{if(ok){live=true;landL?.remove();landL=null;L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{zIndex:1,maxZoom:19,attribution:'© OpenStreetMap-Mitwirkende'}).addTo(map);plist();layers();draw();
-    const c=L.control({position:'topright'});c.onAdd=()=>{const b=L.DomUtil.create('button');b.textContent='GPS';b.title='Mein Standort';b.style.padding='0 8px';L.DomEvent.disableClickPropagation(b);b.onclick=()=>map.locate({watch:true,setView:!meMark,maxZoom:14,enableHighAccuracy:true});return b};c.addTo(map);
-    map.on('locationfound',e=>{meMark??=L.layerGroup([L.circle(e.latlng,{radius:e.accuracy,weight:1}),L.circleMarker(e.latlng,{radius:8,weight:3,color:'#fff',fillColor:'#1a6dd6',fillOpacity:1})]).addTo(map);meMark.eachLayer(l=>l.setLatLng(e.latlng));$('info').textContent=`GPS auf etwa ${Math.round(e.accuracy)} m genau`});map.on('locationerror',()=>$('info').textContent='Standort nicht verfügbar. Bitte Freigabe im Browser prüfen.')}
+const probe=new Promise(r=>{if(!/^https?:$/.test(location.protocol)||window.claude?.use)return r(false);const i=new Image();i.onload=()=>r(true);i.onerror=()=>r(!!APP);setTimeout(()=>r(!!APP),6000);i.src='https://tile.openstreetmap.org/5/16/11.png'});
+probe.then(ok=>{if(ok){live=true;coast.then(showLand).catch(()=>{});L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{zIndex:1,maxZoom:19,attribution:'© OpenStreetMap-Mitwirkende'}).addTo(map);plist();layers();draw();
+    const c=L.control({position:'topright'});c.onAdd=()=>{const b=L.DomUtil.create('button');b.textContent='GPS';b.title='Mein Standort';b.style.padding='0 8px';L.DomEvent.disableClickPropagation(b);b.onclick=()=>{if(gps==='follow')return setGps('off');const start=gps==='off';setGps('follow');if(start)map.locate({watch:true,setView:false,enableHighAccuracy:true,maximumAge:2000,timeout:30000});else if(meAt)map.setView(meAt,Math.max(map.getZoom(),13))};gpsB=b;setGps('off');return b};c.addTo(map);
+    map.on('dragstart',()=>{if(gps==='follow')setGps('free')});
+    map.on('locationfound',e=>{if(gps==='off')return;const first=!meAt;meAt=e.latlng;if(gps==='follow')first?map.setView(meAt,Math.max(map.getZoom(),13)):map.panTo(meAt);meMark??=L.layerGroup([L.circle(e.latlng,{radius:e.accuracy,weight:1,interactive:false}),L.circleMarker(e.latlng,{radius:8,weight:3,color:'#fff',fillColor:'#1a6dd6',fillOpacity:1})]).addTo(map);meMark.eachLayer(l=>{l.setLatLng(e.latlng);if(l instanceof L.Circle)l.setRadius(e.accuracy)});$('info').textContent=`GPS auf etwa ${Math.round(e.accuracy)} m genau`});map.on('locationerror',e=>{if(e.code===1)setGps('off');$('info').textContent='Standort nicht verfügbar. Bitte Freigabe prüfen.'})}
   $('info').textContent=ok?'Live-Karte. Prototyp, nicht zur Navigation.':'Vorschau, nicht zur Navigation.';
   $('src').textContent=ok?'Karte: OpenStreetMap, OpenSeaMap, EMODnet. Tippe aufs Wasser, um die Tiefe abzufragen.':'Hier läuft nur die vereinfachte Küstenlinie. Auf eigenem Webspace kommen Straßen, Seezeichen, Tiefen und GPS automatisch dazu.';
   if(!ok)coast.then(showLand).catch(()=>$('info').textContent='Die Küstenlinie konnte nicht geladen werden. Bitte neu laden.')});
