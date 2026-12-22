@@ -40,7 +40,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .leaflet-container a{color:var(--acc)}.leaflet-container .leaflet-control-attribution{background:var(--bg);color:var(--mut)}
 .leaflet-touch .leaflet-bar a{background:var(--bg);color:var(--ink);width:40px;height:40px;line-height:40px}
 #cv,#fog,#ctl{display:none}
-.drive{overflow:hidden;background:linear-gradient(light-dark(#8fc3e6,#0a1a2b),light-dark(#dcecf4,#27425a) var(--hz),var(--gr) var(--hz))}
+.drive{touch-action:none;overflow:hidden;background:linear-gradient(light-dark(#8fc3e6,#0a1a2b),light-dark(#dcecf4,#27425a) var(--hz),var(--gr) var(--hz))}
 .drive{--gr:#f0ece2}.drive[data-m=w]{--gr:#a9d1e2}
 .drive #map{inset:auto;left:0;top:0;width:1800px;height:1800px;transform-origin:0 0;pointer-events:none;will-change:transform}
 .drive #map .leaflet-control-container,.drive .leaflet-tooltip-pane{display:none}
@@ -271,7 +271,7 @@ function leg(o,x,v,h,s,c,l){const k=[x,v+s*.4,h*.5],e=[x,v+s,.05+Math.max(0,s)*.
 function sail(o,a,b,c,w,col){const N=5,P=(i,j)=>{const u=i/N,k=j/N*(1-u),q=a.map((_,n)=>a[n]*(1-u-k)+b[n]*k+c[n]*u);q[0]+=w*4*k*(1-u-k)*(1-u*.4)+w*.6*u*(1-u);return q};for(let i=0;i<N;i++)for(let j=0;j<N;j++)i===N-1?j||tri(o,P(i,0),P(i,N),P(N,0),col):quad(o,P(i,j),P(i,j+1),P(i+1,j+1),P(i+1,j),col)}
 const hex=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),RGB={};
 function figure(cx,W,H,ax,ay,d,th,yaw,t,moving){
-  const F=FIG[S.mode],calm=matchMedia('(prefers-reduced-motion:reduce)').matches,tt=calm?0:t,s=F.px*Math.min(1.25,Math.max(.85,H/420)),C=Math.cos(th),N=Math.sin(th),cy=Math.cos(yaw),sy=Math.sin(yaw),wtr=S.mode==='w';
+  const F=FIG[S.mode],calm=matchMedia('(prefers-reduced-motion:reduce)').matches,tt=calm?0:t,s=F.px*Math.min(1.25,Math.max(.85,H/420))*sim.sc,C=Math.cos(th),N=Math.sin(th),cy=Math.cos(yaw),sy=Math.sin(yaw),wtr=S.mode==='w';
   const roll=wtr?.05+.035*Math.sin(tt*1.3):0,pit=wtr?.025*Math.sin(tt*1.1):0,bob=wtr?.07*Math.sin(tt*1.6):0;
   const turn=([x,v,h],rigid)=>{if(!rigid){[x,h]=[x*Math.cos(roll)+h*Math.sin(roll),h*Math.cos(roll)-x*Math.sin(roll)];h+=v*pit+bob}return[(x*cy+v*sy)*s,(v*cy-x*sy)*s,h*s]};
   const scr=([x,v,h])=>{const z=-v*N+h*C,k=d/(d-z);return[ax+x*k,ay+(-v*C-h*N)*k]};
@@ -297,17 +297,20 @@ function hud(){const r=cur(),C=h=>String(Math.round(h)%360).padStart(3,'0')+'°'
   $('hud').innerHTML=`<span>Tempo <b>${de(v,S.mode==='a'?0:1)} ${u.u}</b></span>${far?'':`<span>Rest <b>${rest<1&&S.mode!=='w'?Math.round(rest*1000)+' m':len(rest)}</b></span>`}${S.mode==='w'?`<span>Kurs <b>${C(sim.h)}</b></span>`:''}${h==null?'':`<span>Noch <b>${dur(h)}</b></span>`}${sim.off>(S.mode==='w'?1:.06)?`<span><b>${sim.off<1?Math.round(sim.off*1000)+' m':len(sim.off)} neben der Route</b></span>`:''}`}
 function stop(){if(!sim)return hud();cancelAnimationFrame(sim.f);const g=sim.src==='gps',p=sim.p;sim=null;$('wrap').classList.remove('drive');$('panel').classList.remove('shut');$('map').style.transform='';tex.remove();if(g)setGps('off');else APP?.keepOn(false);map.invalidateSize({animate:false});map.setView(p,map.getZoom(),{animate:false});landL?.addTo(map);layers();line.setStyle({weight:4});hud()}
 function start(src){stop();const g=geom.slice(),cum=[0];for(let i=1;i<g.length;i++)cum.push(cum[i-1]+dist(g[i-1],g[i]));const tot=cum[cum.length-1];if(!tot)return;
-  const F=FIG[S.mode],h=crs(g[0],g[1]);map.closePopup();setPick(false);sim={src,g,cum,tot,d:0,p:g[0],h,cam:h,k:F.k,z:F.z,th:0,top:sim3===false,run:true,v:0,off:0,t:performance.now(),hudT:0,go:g[0]};
+  const F=FIG[S.mode],h=crs(g[0],g[1]);map.closePopup();setPick(false);sim={src,g,cum,tot,d:0,p:g[0],h,cam:h,k:F.k,z:F.z,sc:1,th:0,top:sim3===false,run:true,v:0,off:0,t:performance.now(),hudT:0,go:g[0]};
   $('far').hidden=true;$('panel').classList.add('shut');$('wrap').classList.add('drive');$('wrap').dataset.m=S.mode;map.invalidateSize({animate:false});map.setView(sim.p,sim.z,{animate:false});line.setStyle({weight:S.mode==='f'?9:12});
   if(live){landL?.remove();depT.remove()}if(!live||S.mode==='w')tex.addTo(map);
   const s=src==='sim';$('jump').hidden=$('pause').hidden=$('fast').hidden=!s;$('pause').textContent='Pause';$('fast').textContent=sim.k+'×';$('view').textContent=sim.top?'3D':'Von oben';$('jump').value=0;
   if(s)APP?.keepOn(true);else{setGps('off');setGps('follow');locate()}hud();sim.f=requestAnimationFrame(frame)}
 let sim3=true;
+// Figur wächst und schrumpft mit dem Kartenausschnitt, bleibt aber immer erkennbar
+const figSize=()=>Math.min(1.9,Math.max(S.mode==='f'?.45:.3,1.45**(sim.z-FIG[S.mode].z)));
 function frame(t){if(!sim)return;const D=sim,dt=Math.min(.1,(t-D.t)/1000);D.t=t;let moving=false;
   if(D.src==='sim'){moving=D.run&&D.d<D.tot;if(moving)D.d=Math.min(D.tot,D.d+kmh()/3600*D.k*dt);D.p=at(D.d);const n=at(Math.min(D.tot,D.d+kmh()/3600*D.k*.35+.002));if(dist(D.p,n)>.0005)D.go2=crs(D.p,n);if(document.activeElement!==$('jump'))$('jump').value=D.d/D.tot*1000}
   else{moving=D.v>.4;const e=1-Math.exp(-dt*2.5);D.p=[D.p[0]+(D.go[0]-D.p[0])*e,D.p[1]+(D.go[1]-D.p[1])*e]}
   if(D.go2!=null)D.h=(D.h+adiff(D.go2,D.h)*(1-Math.exp(-dt*5))+360)%360;
   D.cam=(D.cam+adiff(D.top?0:D.h,D.cam)*(1-Math.exp(-dt*2.2))+360)%360;D.th+=((D.top?0:60)-D.th)*(1-Math.exp(-dt*4));
+  D.sc+=(figSize()-D.sc)*(1-Math.exp(-dt*6));
   const w=$('wrap'),W=w.clientWidth,H=w.clientHeight,ax=W/2,ay=H*(D.top?.55:.7),th=D.th*rad,d=H*.9,pane=map.getPane('mapPane');
   const where=()=>map.project(L.latLng(D.p),map.getZoom()).subtract(map.getPixelOrigin()).add(L.DomUtil.getPosition(pane));let q=where();const ox=q.x-PLANE/2,oy=q.y-PLANE/2;
   if(Math.hypot(ox,oy)>120){Math.hypot(ox,oy)>700?map.setView(D.p,D.z,{animate:false}):map.panBy([Math.round(ox),Math.round(oy)],{animate:false});q=where()}
@@ -333,7 +336,13 @@ $('pause').onclick=e=>{if(sim.d>=sim.tot)sim.d=0;sim.run=!sim.run;e.target.textC
 $('fast').onclick=e=>{const k=[1,10,100,1000];sim.k=k[(k.indexOf(sim.k)+1)%4];e.target.textContent=sim.k+'×'};
 $('view').onclick=e=>{sim.top=!sim.top;sim3=!sim.top;e.target.textContent=sim.top?'3D':'Von oben'};
 $('jump').oninput=e=>{sim.d=e.target.value/1000*sim.tot;sim.p=at(sim.d);if(sim.d<sim.tot&&$('pause').textContent==='Nochmal'){sim.run=true;$('pause').textContent='Pause'}};
-const nah=n=>{sim.z=Math.min(19,Math.max(9,sim.z+n));map.setView(sim.p,sim.z,{animate:false})};$('zin').onclick=()=>nah(1);$('zout').onclick=()=>nah(-1);
+const nah=n=>{sim.z=Math.min(19,Math.max(9,sim.z+n));map.setView(sim.p,sim.z,{animate:false})};$('zin').onclick=()=>nah(1);
+{const f=new Map();let d0=0;const gap=()=>{const[a,b]=[...f.values()];return Math.hypot(a[0]-b[0],a[1]-b[1])},w=$('wrap'),up=e=>{f.delete(e.pointerId);d0=0};
+w.addEventListener('pointerdown',e=>{if(!sim||e.target.closest('#ctl'))return;f.set(e.pointerId,[e.clientX,e.clientY]);if(f.size===2)d0=gap()});
+w.addEventListener('pointermove',e=>{if(!sim||!f.has(e.pointerId))return;f.set(e.pointerId,[e.clientX,e.clientY]);if(f.size===2&&d0){const q=gap()/d0;if(q>1.35||q<.74){nah(q>1?1:-1);d0=gap()}}});
+for(const n of['pointerup','pointercancel','pointerleave'])w.addEventListener(n,up);
+w.addEventListener('wheel',e=>{if(sim&&!e.target.closest('#ctl')){e.preventDefault();clearTimeout(w.t);w.t=setTimeout(()=>sim&&nah(e.deltaY<0?1:-1),60)}},{passive:false})}
+$('zout').onclick=()=>nah(-1);
 
 // Satelliten (Simulation)
 const SYS=[['gps','GPS',1,'#2c6fbb','30,65 75,28 122,48 168,20 215,72 262,35 305,15 340,42'],['gal','Galileo',6,'#d98a00','12,38 58,70 101,18 150,55 201,30 248,50 318,62'],['glo','GLONASS',3,'#c23b22','45,22 95,60 140,35 230,18 285,58 350,25'],['bds','BeiDou',5,'#1d8a6b','20,15 82,45 110,75 132,25 185,40 240,60 295,22 330,55']].map(([k,n,c,f,s])=>({k,n,c,f,s:s.split(' ').map(v=>v.split(',').map(Number))}));
