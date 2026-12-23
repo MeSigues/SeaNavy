@@ -290,16 +290,29 @@ function figure(cx,W,H,ax,ay,d,th,yaw,t,moving,gx,gv){
 const PLANE=1800,tex=L.gridLayer({pane:'tilePane',zIndex:9,keepBuffer:1});tex.createTile=()=>{const e=document.createElement('div');e.className='tex '+(S.mode==='w'?'sea':'gnd');return e};
 const kmh=()=>S.v[S.mode]*M[S.mode].k,adiff=(a,b)=>((a-b+540)%360)-180;
 function at(d){const{g,cum}=sim;let lo=1,hi=g.length-1;while(lo<hi){const m=(lo+hi)>>1;cum[m]<d?lo=m+1:hi=m}const a=g[lo-1],b=g[lo],k=Math.min(1,Math.max(0,(d-cum[lo-1])/(cum[lo]-cum[lo-1]||1)));return[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k]}
-// Wo auf der Route bin ich, und wie weit daneben?
-function nearest(p){const{g,cum}=sim,c=Math.cos(p[0]*rad);let bd=1e9,at=0;for(let i=1;i<g.length;i++){const ax=(g[i-1][1]-p[1])*c,ay=g[i-1][0]-p[0],bx=(g[i][1]-p[1])*c-ax,by=g[i][0]-p[0]-ay,l=bx*bx+by*by,k=l?Math.min(1,Math.max(0,-(ax*bx+ay*by)/l)):0,d=Math.hypot(ax+bx*k,ay+by*k)*111.2;if(d<bd){bd=d;at=cum[i-1]+(cum[i]-cum[i-1])*k}}return[at,bd]}
+// Wo auf der Route bin ich, wie weit daneben, und fahre ich ihr entgegen? Bei Hin- und Rückweg auf derselben Straße zählt die passende Richtung.
+function nearest(p,h){const{g,cum}=sim,c=Math.cos(p[0]*rad);let best=1e9,o=[0,1e9,false];for(let i=1;i<g.length;i++){const ax=(g[i-1][1]-p[1])*c,ay=g[i-1][0]-p[0],bx=(g[i][1]-p[1])*c-ax,by=g[i][0]-p[0]-ay,l=bx*bx+by*by;if(!l)continue;const k=Math.min(1,Math.max(0,-(ax*bx+ay*by)/l)),d=Math.hypot(ax+bx*k,ay+by*k)*111.2;if(d>best)continue;
+  const at=cum[i-1]+(cum[i]-cum[i-1])*k,back=h!=null&&Math.abs(adiff(h,Math.atan2(bx,by)/rad))>120,cost=d+(back?.03:0)+Math.min(.02,Math.abs(at-sim.d)*.002);if(cost<best){best=cost;o=[at,d,back]}}return o}
+const setPath=(D,g)=>{D.g=g;D.cum=[0];for(let i=1;i<g.length;i++)D.cum.push(D.cum[i-1]+dist(g[i-1],g[i]));D.tot=D.cum[D.cum.length-1]};
+// Stelle jedes Wegpunkts auf der Route, der Reihe nach gesucht
+const place=(D,pts)=>{let from=0;return pts.map((p,n)=>{if(n===pts.length-1)return{p,d:D.tot};let b=1e9,k=from;for(let i=from;i<D.g.length;i++){const q=dist(D.g[i],p);if(q<b-.001){b=q;k=i}else if(b<.15&&q>b+3)break}from=k;return{p,d:D.cum[k]}})};
+// Straßenroute ab hier. Mit Fahrtrichtung wird erst weitergefahren und an passender Stelle gewendet.
+async function roadFrom(p,h,vias,m){const[a,b]=m==='a'?['routed-car','driving']:['routed-foot','foot'],pts=[p,...vias],u=`https://routing.openstreetmap.de/${a}/route/v1/${b}/${pts.map(q=>q[1].toFixed(5)+','+q[0].toFixed(5)).join(';')}?overview=full&geometries=geojson`;
+  const ask=async x=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);try{return await(await fetch(u+x,{signal:c.signal})).json()}finally{clearTimeout(t)}};
+  if(h!=null){const j=await ask(`&bearings=${Math.round(h)%360},50${';'.repeat(vias.length)}`);if(j.code==='Ok'&&j.waypoints[0].distance<70)return j.routes[0]}
+  const j=await ask('');if(j.code!=='Ok')throw 0;return j.routes[0]}
+async function reroute(why){const D=sim,m=S.mode;if(!D||D.busy||!D.vias.length)return;D.busy=true;D.note='Neue Route wird berechnet …';hud();const p=D.go,h=m==='a'&&D.v>1.5?D.go2:null,vias=D.vias.map(v=>v.p);let ok=false;
+  try{let g;if(m==='w'){const keep=[legs,auto];g=track([p,...vias].map(q=>({n:'',p:q})));[legs,auto]=keep}else g=(await roadFrom(p,h,vias,m)).geometry.coordinates.map(c=>[c[1],c[0]]);
+    if(sim!==D)return;if(g.length>1){setPath(D,g);D.vias=place(D,vias);D.d=0;line.setLatLngs(g);[D.d,D.off,D.back]=nearest(D.go,D.go2);ok=true}}catch{}
+  if(sim!==D)return;D.busy=false;D.bad=D.wrong=0;D.next=performance.now()+(ok?5000:10000);D.note=ok?(why==='back'?'Neue Route in Fahrtrichtung':'Neue Route ab hier'):'Keine neue Route möglich, ich versuche es gleich wieder';hud();setTimeout(()=>{if(sim===D&&!D.busy){D.note='';hud()}},4000)}
 function hud(){const r=cur(),C=h=>String(Math.round(h)%360).padStart(3,'0')+'°';
   if(!sim){$('hud').innerHTML=r.length>1?`<span><b>${esc(r[0].n)} → ${esc(r[r.length-1].n)}</b></span>`:'<span>Karte antippen für Position</span>';return}
   if(sim.src==='gps'&&!sim.fix){$('hud').innerHTML='<span><b>Warte auf GPS …</b></span>';return}
   const u=M[S.mode],v=sim.src==='gps'?sim.v*3.6/u.k:S.v[S.mode],rest=Math.max(0,sim.tot-sim.d),far=sim.off>(S.mode==='w'?5:1),h=far||sim.src==='gps'&&sim.v<.5?null:rest/(v*u.k);
-  $('hud').innerHTML=`<span>Tempo <b>${de(v,S.mode==='a'?0:1)} ${u.u}</b></span>${far?'':`<span>Rest <b>${rest<1&&S.mode!=='w'?Math.round(rest*1000)+' m':len(rest)}</b></span>`}${S.mode==='w'?`<span>Kurs <b>${C(sim.h)}</b></span>`:''}${h==null?'':`<span>Noch <b>${dur(h)}</b></span>`}${sim.off>(S.mode==='w'?1:.06)?`<span><b>${sim.off<1?Math.round(sim.off*1000)+' m':len(sim.off)} neben der Route</b></span>`:''}`}
-function stop(){if(!sim)return hud();cancelAnimationFrame(sim.f);const g=sim.src==='gps',p=sim.p;sim=null;$('wrap').classList.remove('drive');$('panel').classList.remove('shut');$('map').style.transform='';tex.remove();if(g)setGps('off');else APP?.keepOn(false);map.invalidateSize({animate:false});map.setView(p,map.getZoom(),{animate:false});landL?.addTo(map);layers();line.setStyle({weight:4});hud()}
-function start(src){stop();const g=geom.slice(),cum=[0];for(let i=1;i<g.length;i++)cum.push(cum[i-1]+dist(g[i-1],g[i]));const tot=cum[cum.length-1];if(!tot)return;
-  const F=FIG[S.mode],h=crs(g[0],g[1]);map.closePopup();setPick(false);sim={src,g,cum,tot,d:0,p:g[0],h,cam:h,k:F.k,z:F.z,sc:1,th:0,top:sim3===false,run:true,v:0,off:0,t:performance.now(),hudT:0,go:g[0]};
+  $('hud').innerHTML=`<span>Tempo <b>${de(v,S.mode==='a'?0:1)} ${u.u}</b></span>${far?'':`<span>Rest <b>${rest<1&&S.mode!=='w'?Math.round(rest*1000)+' m':len(rest)}</b></span>`}${S.mode==='w'?`<span>Kurs <b>${C(sim.h)}</b></span>`:''}${h==null?'':`<span>Noch <b>${dur(h)}</b></span>`}${sim.note?`<span><b>${esc(sim.note)}</b></span>`:sim.off>(S.mode==='w'?1:.06)?`<span><b>${sim.off<1?Math.round(sim.off*1000)+' m':len(sim.off)} neben der Route</b></span>`:''}`}
+function stop(){if(!sim)return hud();cancelAnimationFrame(sim.f);const g=sim.src==='gps',p=sim.p;sim=null;$('wrap').classList.remove('drive');$('panel').classList.remove('shut');$('map').style.transform='';tex.remove();if(g)setGps('off');else APP?.keepOn(false);map.invalidateSize({animate:false});map.setView(p,map.getZoom(),{animate:false});landL?.addTo(map);layers();line.setLatLngs(geom);line.setStyle({weight:4});hud()}
+function start(src){stop();if(geom.length<2)return;const g=geom.slice(),cum=[0];for(let i=1;i<g.length;i++)cum.push(cum[i-1]+dist(g[i-1],g[i]));const tot=cum[cum.length-1];if(!tot)return;
+  const F=FIG[S.mode],h=crs(g[0],g[1]);map.closePopup();setPick(false);sim={src,g,cum,tot,d:0,p:g[0],h,cam:h,k:F.k,z:F.z,sc:1,th:0,top:sim3===false,run:true,v:0,off:0,vias:[],note:'',busy:false,bad:0,wrong:0,next:0,auto:true,t:performance.now(),hudT:0,go:g[0]};if(src==='gps')sim.vias=place(sim,cur().slice(1).map(w=>w.p));
   $('far').hidden=true;sizeUI(false);$('panel').classList.add('shut');$('wrap').classList.add('drive');$('wrap').dataset.m=S.mode;map.invalidateSize({animate:false});map.setView(sim.p,sim.z,{animate:false});line.setStyle({weight:S.mode==='f'?9:12});
   if(live){landL?.remove();depT.remove()}if(!live||S.mode==='w')tex.addTo(map);
   const s=src==='sim';$('jump').hidden=$('pause').hidden=$('fast').hidden=!s;$('pause').textContent='Pause';$('fast').textContent=sim.k+'×';$('view').textContent=sim.top?'3D':'Von oben';$('jump').value=0;
@@ -329,13 +342,20 @@ function feed(e){const D=sim,p=[e.latlng.lat,e.latlng.lng],now=performance.now()
   if(!D.fix){D.fix=true;D.p=p;D.last=p;D.lt=now}
   D.go=p;D.v=e.speed>=0&&e.speed!=null?e.speed:m/Math.max(.5,(now-D.lt)/1000);if(D.v<.3)D.v=0;
   if(e.heading>=0&&e.speed>.8)D.go2=e.heading;else if(m>6)D.go2=crs(D.last,p);
-  if(m>6||now-D.lt>8000){D.last=p;D.lt=now}[D.d,D.off]=nearest(p);if(!D.asked&&D.off>(S.mode==='w'?5:1)){D.asked=true;$('fart').textContent=`Du bist ${len(D.off)} von der Route entfernt.`;$('far').hidden=false}if(D.tot-D.d<(S.mode==='w'?.1:.03)&&D.off<.1)say('Ziel erreicht.')}
+  if(m>6||now-D.lt>8000){D.last=p;D.lt=now}const w=S.mode==='w',mv=D.v>(S.mode==='a'?2.5:.7),lim=Math.max(w?.4:.035,Math.min(w?.6:.12,(e.accuracy||0)*1.3/1000));[D.d,D.off,D.back]=nearest(p,S.mode==='a'&&mv?D.go2:null);
+  while(D.vias.length>1&&(dist(p,D.vias[0].p)<(w?.3:.05)||D.off<lim&&!D.back&&D.d>D.vias[0].d+.03))D.vias.shift();
+  if(D.off<lim)D.auto=true;
+  // Weit weg beim Start: einmal fragen. Sonst sofort neu rechnen, sobald zwei Messungen daneben liegen.
+  if(!D.asked){D.asked=true;if(D.off>(w?5:1)){D.auto=false;$('fart').textContent=`Du bist ${len(D.off)} von der Route entfernt.`;$('far').hidden=false}}
+  D.bad=D.off>lim?D.bad+1:0;D.wrong=D.back&&mv&&D.off<=lim?D.wrong+1:0;
+  if(D.auto&&!D.busy&&now>D.next&&D.tot-D.d>(w?.2:.04)){if(D.bad>=2)reroute('off');else if(D.wrong>=3)reroute('back')}
+  if(D.tot-D.d<(S.mode==='w'?.1:.03)&&D.off<.1)say('Ziel erreicht.')}
 // Testfahrt: bei Auto und Fuß kurz auf die echte Straßenroute warten
 const go=async(m,src)=>{if(S.mode!==m){stop();setMode(m)}say('Route wird vorbereitet …');await Promise.race([ready,new Promise(q=>setTimeout(q,7000))]);if(S.mode===m&&!sim){say('');start(src)}};
 $('tests').onclick=e=>{const b=e.target.closest('button');if(b)go(b.dataset.g,'sim')};
 $('fsim').onclick=()=>{const m=S.mode;stop();go(m,'sim')};
-$('fhere').onclick=()=>{const m=S.mode,p=sim.go;change(q=>{if(q[0].n==='Mein Standort')q.shift();q.unshift({n:'Mein Standort',p})});go(m,'gps')};
-$('nav').onclick=()=>start('gps');$('fno').onclick=()=>$('far').hidden=true;$('quit').onclick=()=>{stop();fit()};
+$('fhere').onclick=()=>{$('far').hidden=true;sim.auto=true;reroute('off')};
+$('nav').onclick=()=>go(S.mode,'gps');$('fno').onclick=()=>$('far').hidden=true;$('quit').onclick=()=>{stop();fit()};
 $('pause').onclick=e=>{if(sim.d>=sim.tot)sim.d=0;sim.run=!sim.run;e.target.textContent=sim.run?'Pause':'Weiter'};
 $('fast').onclick=e=>{const k=[1,10,100,1000];sim.k=k[(k.indexOf(sim.k)+1)%4];e.target.textContent=sim.k+'×'};
 $('view').onclick=e=>{sim.top=!sim.top;sim3=!sim.top;e.target.textContent=sim.top?'3D':'Von oben'};
